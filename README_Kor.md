@@ -4,11 +4,14 @@
 
 > **Server-Driven UI 를 위한 Render Engine.**
 > 서버가 내려주는 데이터(Section / Cell / ReusableView 모델)만으로 화면의 레이아웃과 구성이 결정되는, `UICollectionView` 기반 동적 렌더링 엔진입니다.
+>
+> **Google A2UI v1.0 JSON 을 그대로 그립니다.** 라이브러리 수정 없이, 추가 의존성 없이, 그리드 · 캐러셀 · 헤더가 섞인 화면을 A2UI 메시지 한 벌로 만듭니다. → [A2UI 와 함께 쓰기](#a2ui-와-함께-쓰기)
 
 `UICollectionView` 의 `UICollectionViewCompositionalLayout` 과 `UICollectionViewDiffableDataSource` 를 **SwiftUI 에서도 최대한 그대로 사용할 수 있도록** 만든 프로젝트이며, **3rd-party 의존성이 없습니다.**
 
 ## 왜 이 라이브러리인가
 
+- 🤖 **A2UI 를 위한 네이티브 리스트 엔진** — A2UI 기본 카탈로그의 `List` 는 세로 또는 가로 한 방향 배치가 전부입니다. DynamicCollectionView 는 같은 A2UI v1.0 JSON 에 **섹션** 계층을 더해, 한 스크롤 안에 그리드 · 캐러셀 · 헤더/푸터를 섞고 `id` 기반 diff 애니메이션까지 붙입니다. [자세히 보기](#a2ui-와-함께-쓰기)
 - 🧩 **Server-Driven UI 렌더 엔진** — 화면을 코드가 아니라 **데이터**로 정의합니다. 서버가 섹션·셀·레이아웃 구성을 내려주면, 모델→셀 매핑 규칙에 따라 그대로 렌더링되므로 **앱 배포 없이 화면 구성을 바꿀 수 있습니다.**
 - 🔀 **이종(heterogeneous) 셀 혼합** — "모델 1개 = 셀 1개". 한 컬렉션 안에 서로 다른 타입의 셀과 레이아웃을 자유롭게 섞을 수 있습니다.
 - 🎛 **표현력 있는 레이아웃 DSL** — Grid · List · WaterFall · 캐러셀 · 중첩 그룹을 선언형으로 구성. CompositionalLayout 의 표현력을 그대로 노출합니다.
@@ -21,6 +24,10 @@
 
 - [요구 사항](#요구-사항)
 - [설치](#설치-swift-package-manager)
+- [A2UI 와 함께 쓰기](#a2ui-와-함께-쓰기)
+  - [기본 A2UI 와 무엇이 다른가](#기본-a2ui-와-무엇이-다른가)
+  - [세 단계로 끝납니다](#세-단계로-끝납니다)
+  - [앱 배포 없이 바뀌는 것](#앱-배포-없이-바뀌는-것)
 - [구조](#구조)
   - [디렉터리](#디렉터리)
   - [레이어 설계](#레이어-설계)
@@ -60,11 +67,176 @@
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/pinguding/DynamicCollectionView.git", from: "1.3.0")
+    .package(url: "https://github.com/pinguding/DynamicCollectionView.git", from: "1.3.1")
 ]
 ```
 
 또는 Xcode 의 **File ▸ Add Package Dependencies…** 에 저장소 URL 을 입력합니다.
+
+---
+
+## A2UI 와 함께 쓰기
+
+[A2UI](https://a2ui.org) 는 서버(에이전트)가 화면을 JSON 으로 기술해 내려주는 Google 의 오픈 프로토콜입니다. **DynamicCollectionView 는 A2UI v1.0 JSON 을 그대로 받아 그립니다.** 엔진을 고칠 필요도, 다른 라이브러리를 붙일 필요도 없습니다. A2UI 를 컴포넌트 단위가 아니라 **섹션 단위**로 쓰면 됩니다.
+
+<p align="center">
+  <img src="Docs/Assets/a2ui-sections.svg" alt="A2UI 메시지 세 개가 차례로 적용되어 캐러셀 섹션과 그리드 섹션이 그려지고, 순서가 바뀌고, 새 상품이 삽입되는 애니메이션" width="880">
+</p>
+
+```
+기본 A2UI                  DynamicCollectionView
+─────────                  ─────────────────────
+List                       List                 = DynamicCollectionView
+ └─ 항목 (템플릿)            └─ Section          = SectionContext
+                                ├─ header/footer = ReusableViewConfigurableModel
+                                └─ 항목 (템플릿)  = CellViewConfigurableModel
+```
+
+### 기본 A2UI 와 무엇이 다른가
+
+A2UI 기본 카탈로그는 대화 중에 카드 하나를 띄우는 용도에 맞춰져 있습니다. 커머스 홈이나 피드처럼 구간마다 배치가 다른 긴 화면은 그 어휘로 표현되지 않습니다. 섹션 계층이 그 자리를 채웁니다.
+
+| | A2UI 기본 카탈로그의 `List` | DynamicCollectionView 의 섹션 |
+|---|---|---|
+| 배치 | 세로 또는 가로, 한 방향 | 섹션마다 Grid · List · WaterFall · 캐러셀 · 중첩 그룹 |
+| 한 화면의 구성 | 리스트 하나에 배치 하나 | 한 스크롤 안에 서로 다른 섹션을 혼합 |
+| 헤더 / 푸터 | 개념 없음 | 섹션별 header / footer |
+| 그리드 | 없음. `Row` 와 `weight` 로 표를 흉내 | N 열 그리드, 가변 높이 WaterFall |
+| 데이터 갱신 | 렌더러 구현에 따름 | `id` 기반 diff 로 삽입 · 삭제 · 이동 애니메이션 |
+| 셀 재사용 | 렌더러 구현에 따름 | `UICollectionView` 셀 재사용 |
+| JSON 규격 | A2UI v1.0 | A2UI v1.0 그대로 (섹션은 커스텀 카탈로그의 컨테이너) |
+
+### 세 단계로 끝납니다
+
+**① 서버는 섹션 이름과 데이터만 보냅니다.** 메시지 한 벌이 화면 하나입니다.
+
+```json
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "home",
+    "components": [
+      {"id": "root", "component": "List", "children": ["banners", "products"]},
+
+      {"id": "banners", "component": "BannerCarouselSection",
+       "children": {"path": "/banners", "componentId": "banner_cell"}},
+      {"id": "banner_cell", "component": "BannerCard", "title": {"@path": "title"}},
+
+      {"id": "products", "component": "ProductGridSection",
+       "header": "products_header",
+       "children": {"path": "/products", "componentId": "product_cell"}},
+      {"id": "products_header", "component": "SectionHeader", "title": {"@path": "/productsTitle"}},
+      {"id": "product_cell", "component": "ProductCard",
+       "title": {"@path": "name"}, "price": {"@path": "price"}}
+    ],
+    "dataModel": {
+      "productsTitle": "이번 주 인기 상품",
+      "banners":  [{"id": "b1", "title": "겨울 세일"}, {"id": "b2", "title": "신상품"}],
+      "products": [{"id": "p1", "name": "울 코트", "price": "189,000원"},
+                   {"id": "p2", "name": "니트", "price": "59,000원"}]
+    }
+  }
+}
+```
+
+**② 앱은 이미 갖고 있는 섹션에 초기화 방법 하나를 더합니다.** 레이아웃은 평소 쓰던 DSL 그대로입니다.
+
+```swift
+struct ProductGridSection: SectionContext {
+    let id: String
+    var items: [any CellViewConfigurableModel]
+    var reusableItems: [String: [any ReusableViewConfigurableModel]] = [:]
+
+    init?(node: A2UINode) {                                   // A2UI 노드에서 초기화
+        guard let header = node.child("header").flatMap(SectionHeaderModel.init(node:)) else { return nil }
+        self.id = node.uniqueId()
+        self.items = node.children().compactMap(makeCell)     // 템플릿 항목 → 셀 모델
+        self.reusableItems[ReusableViewElementKind.header.rawValue] = [header]
+    }
+
+    var layout: some SectionLayout {                          // 2열 그리드 + 헤더
+        GridSectionLayout(
+            header: { _, _ in ReusableItemLayout(kind: .header, height: .absolute(44)) },
+            body: { _, _ in
+                HGroupLayout(width: .fractionalWidth(1.0), height: .estimated(240), spacing: 8) {
+                    GridItemLayout(width: .fractionalWidth(0.5), height: .estimated(240))
+                    GridItemLayout(width: .fractionalWidth(0.5), height: .estimated(240))
+                }
+            }
+        )
+    }
+}
+```
+
+**레지스트리가 없습니다.** 셀을 어디에도 등록하지 않습니다. Model 과 View 가 `typealias` 로 서로를 가리키기만 하면, 엔진이 모델 타입에서 셀 타입을 알아내 등록과 dequeue 를 직접 처리합니다.
+
+```swift
+final class ProductCardModel: CellViewConfigurableModel {
+    typealias CellViewType = ProductCardCell      // Model → View
+    let id: String
+    let title: String
+
+    init?(node: A2UINode) {
+        guard let title = node.string("title") else { return nil }
+        self.id = node.uniqueId()
+        self.title = title
+    }
+}
+
+struct ProductCardCell: CellView {
+    typealias Model = ProductCardModel            // View → Model
+    private let model: ProductCardModel
+
+    init(model: ProductCardModel, indexPath: IndexPath) { self.model = model }
+    var body: some View { Text(model.title) }
+}
+```
+
+뷰 팩토리도, 타입 맵도, `register` 호출도 없습니다. A2UI 쪽에서 할 일은 `component` 이름을 보고 어떤 Model 을 만들지 고르는 `switch` 하나뿐이고, 그 Model 이 어떤 View 로 그려질지는 위의 `typealias` 두 줄이 이미 정해 두었습니다. 헤더/푸터도 같습니다. (`ReusableViewType` ↔ `Model`)
+
+**③ 그립니다.**
+
+```swift
+try surface.apply(jsonData)                    // A2UI 메시지 적용
+DynamicCollectionView(surface.sections)        // 캐러셀 + 헤더 달린 2열 그리드
+    .didSelectItem { item, _ in
+        guard let event = (item as? A2UIBacked)?.node.event() else { return }
+        send(event.name, event.context)        // "openProduct", ["productId": "p1"]
+    }
+```
+
+> `A2UISurface` 와 `A2UINode` 는 라이브러리에 포함된 타입이 아닙니다. [A2UI 가이드](Docs/A2UI_Kor.md)에 실린 120줄 남짓의 예시 코드이며, 앱에 그대로 가져다 쓰면 됩니다.
+
+### 앱 배포 없이 바뀌는 것
+
+서버가 `children` 배열만 바꿔 보내면 화면 구성이 바뀝니다. 상품 그리드를 맨 위로 올리고 캐러셀을 하나 더 넣는 경우입니다.
+
+```json
+{"version": "1.0", "updateComponents": {"surfaceId": "home", "components": [
+  {"id": "root", "component": "List", "children": ["products", "banners", "new_arrivals"]},
+  {"id": "new_arrivals", "component": "BannerCarouselSection",
+   "children": {"path": "/newArrivals", "componentId": "banner_cell"}}
+]}}
+```
+
+데이터만 바꿀 때는 `updateDataModel` 하나면 되고, 삽입 · 삭제 · 이동은 diff 가 애니메이션합니다.
+
+```json
+{"version": "1.0", "updateDataModel": {"surfaceId": "home", "path": "/products", "value": [
+  {"id": "p3", "name": "패딩", "price": "249,000원"},
+  {"id": "p1", "name": "울 코트", "price": "189,000원"}
+]}}
+```
+
+| 서버가 바꿀 수 있는 것 | 앱 업데이트가 필요한 것 |
+|---|---|
+| 섹션의 순서와 개수 | 새로운 종류의 섹션 레이아웃 |
+| 각 섹션에 들어갈 데이터 | 새로운 종류의 셀 |
+| 어떤 섹션에 어떤 셀을 넣을지 | |
+
+**레이아웃 수치는 내려주지 않습니다.** 서버는 `ProductGridSection` 이라는 이름만 고르고, 2열인지 간격이 얼마인지는 앱의 `SectionContext` 타입이 갖습니다. A2UI 기본 카탈로그도 수치를 내려주지 않으므로 같은 원칙이고, 레이아웃 실수는 런타임이 아니라 컴파일 타임에 잡힙니다.
+
+전체 JSON, 클라이언트 코드 전문, 섹션 카탈로그 작성법, 데이터 갱신 시 주의점은 **[A2UI 가이드](Docs/A2UI_Kor.md)** 에 있습니다.
 
 ---
 

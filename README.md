@@ -4,11 +4,14 @@ English · **[한국어](README_Kor.md)**
 
 > **A render engine for Server-Driven UI.**
 > A `UICollectionView`-based dynamic rendering engine where the screen's layout and composition are determined purely by data (Section / Cell / ReusableView models) delivered from the server.
+>
+> **Renders Google A2UI v1.0 JSON as is.** No library changes and no extra dependencies: one A2UI message becomes a screen that mixes grids, carousels and headers. → [Using with A2UI](#using-with-a2ui)
 
 Brings `UICollectionView`'s `UICollectionViewCompositionalLayout` and `UICollectionViewDiffableDataSource` to **SwiftUI as faithfully as possible**, with **no 3rd-party dependencies**.
 
 ## Why this library
 
+- 🤖 **A native list engine for A2UI** — The `List` in A2UI's Basic Catalog lays items out in one direction, vertical or horizontal, and that is all. DynamicCollectionView adds a **section** level to the same A2UI v1.0 JSON, so one scroll view can mix grids, carousels and headers/footers, with `id`-based diff animations on top. [See how](#using-with-a2ui)
 - 🧩 **Server-Driven UI render engine** — The screen is defined by **data**, not code. When the server delivers the section / cell / layout composition, it is rendered according to the model→cell mapping rules, so **you can change the screen composition without shipping an app update.**
 - 🔀 **Heterogeneous cells** — "one model = one cell". Freely mix cells and layouts of different types within a single collection.
 - 🎛 **Expressive layout DSL** — Compose Grid · List · WaterFall · carousel · nested groups declaratively, exposing the full power of CompositionalLayout.
@@ -21,6 +24,10 @@ Brings `UICollectionView`'s `UICollectionViewCompositionalLayout` and `UICollect
 
 - [Requirements](#requirements)
 - [Installation](#installation-swift-package-manager)
+- [Using with A2UI](#using-with-a2ui)
+  - [How it differs from stock A2UI](#how-it-differs-from-stock-a2ui)
+  - [Three steps](#three-steps)
+  - [What changes without an app update](#what-changes-without-an-app-update)
 - [Architecture](#architecture)
   - [Directory layout](#directory-layout)
   - [Layer design](#layer-design)
@@ -60,11 +67,176 @@ Add it to your `Package.swift` dependencies:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/pinguding/DynamicCollectionView.git", from: "1.3.0")
+    .package(url: "https://github.com/pinguding/DynamicCollectionView.git", from: "1.3.1")
 ]
 ```
 
 Or use Xcode's **File ▸ Add Package Dependencies…** and enter the repository URL.
+
+---
+
+## Using with A2UI
+
+[A2UI](https://a2ui.org) is Google's open protocol in which a server (agent) describes a screen as JSON. **DynamicCollectionView renders A2UI v1.0 JSON as is.** There is nothing to change in the engine and nothing else to link. You use A2UI at **section** granularity instead of component granularity.
+
+<p align="center">
+  <img src="Docs/Assets/a2ui-sections.svg" alt="Animation: three A2UI messages are applied in turn. A carousel section and a grid section are rendered, their order is swapped, and a new product is inserted." width="880">
+</p>
+
+```
+Stock A2UI                 DynamicCollectionView
+─────────                  ─────────────────────
+List                       List                 = DynamicCollectionView
+ └─ item (template)         └─ Section          = SectionContext
+                                ├─ header/footer = ReusableViewConfigurableModel
+                                └─ item (template) = CellViewConfigurableModel
+```
+
+### How it differs from stock A2UI
+
+A2UI's Basic Catalog is geared towards showing a single card in a conversation. A long screen whose regions each have a different arrangement, such as a commerce home or a feed, cannot be expressed in that vocabulary. The section level fills that gap.
+
+| | `List` in A2UI's Basic Catalog | A DynamicCollectionView section |
+|---|---|---|
+| Arrangement | One direction, vertical or horizontal | Grid, List, WaterFall, carousel or nested groups, per section |
+| Screen composition | One list, one arrangement | Different sections mixed in one scroll view |
+| Header / footer | No such concept | Per-section header / footer |
+| Grid | None. Tables are imitated with `Row` and `weight` | N-column grids, variable-height WaterFall |
+| Data updates | Up to the renderer | `id`-based diff animates insertions, deletions and moves |
+| Cell reuse | Up to the renderer | `UICollectionView` cell reuse |
+| JSON format | A2UI v1.0 | A2UI v1.0, unchanged (a section is a container from a custom catalog) |
+
+### Three steps
+
+**① The server sends section names and data, nothing else.** One message is one screen.
+
+```json
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "home",
+    "components": [
+      {"id": "root", "component": "List", "children": ["banners", "products"]},
+
+      {"id": "banners", "component": "BannerCarouselSection",
+       "children": {"path": "/banners", "componentId": "banner_cell"}},
+      {"id": "banner_cell", "component": "BannerCard", "title": {"@path": "title"}},
+
+      {"id": "products", "component": "ProductGridSection",
+       "header": "products_header",
+       "children": {"path": "/products", "componentId": "product_cell"}},
+      {"id": "products_header", "component": "SectionHeader", "title": {"@path": "/productsTitle"}},
+      {"id": "product_cell", "component": "ProductCard",
+       "title": {"@path": "name"}, "price": {"@path": "price"}}
+    ],
+    "dataModel": {
+      "productsTitle": "Popular this week",
+      "banners":  [{"id": "b1", "title": "Winter Sale"}, {"id": "b2", "title": "New Arrivals"}],
+      "products": [{"id": "p1", "name": "Wool Coat", "price": "$189"},
+                   {"id": "p2", "name": "Knit", "price": "$59"}]
+    }
+  }
+}
+```
+
+**② The app adds one initializer to sections it already has.** The layout is the same DSL as always.
+
+```swift
+struct ProductGridSection: SectionContext {
+    let id: String
+    var items: [any CellViewConfigurableModel]
+    var reusableItems: [String: [any ReusableViewConfigurableModel]] = [:]
+
+    init?(node: A2UINode) {                                   // initialize from an A2UI node
+        guard let header = node.child("header").flatMap(SectionHeaderModel.init(node:)) else { return nil }
+        self.id = node.uniqueId()
+        self.items = node.children().compactMap(makeCell)     // template items → cell models
+        self.reusableItems[ReusableViewElementKind.header.rawValue] = [header]
+    }
+
+    var layout: some SectionLayout {                          // two-column grid + header
+        GridSectionLayout(
+            header: { _, _ in ReusableItemLayout(kind: .header, height: .absolute(44)) },
+            body: { _, _ in
+                HGroupLayout(width: .fractionalWidth(1.0), height: .estimated(240), spacing: 8) {
+                    GridItemLayout(width: .fractionalWidth(0.5), height: .estimated(240))
+                    GridItemLayout(width: .fractionalWidth(0.5), height: .estimated(240))
+                }
+            }
+        )
+    }
+}
+```
+
+**There is no registry.** Cells are not registered anywhere. The Model and the View simply point at each other with a `typealias`, and the engine derives the cell type from the model type and handles registration and dequeuing itself.
+
+```swift
+final class ProductCardModel: CellViewConfigurableModel {
+    typealias CellViewType = ProductCardCell      // Model → View
+    let id: String
+    let title: String
+
+    init?(node: A2UINode) {
+        guard let title = node.string("title") else { return nil }
+        self.id = node.uniqueId()
+        self.title = title
+    }
+}
+
+struct ProductCardCell: CellView {
+    typealias Model = ProductCardModel            // View → Model
+    private let model: ProductCardModel
+
+    init(model: ProductCardModel, indexPath: IndexPath) { self.model = model }
+    var body: some View { Text(model.title) }
+}
+```
+
+No view factory, no type map, no `register` call. On the A2UI side the only thing left is one `switch` that looks at the `component` name and picks which Model to create; which View draws that Model is already fixed by the two `typealias` lines above. Headers and footers work the same way (`ReusableViewType` ↔ `Model`).
+
+**③ Render.**
+
+```swift
+try surface.apply(jsonData)                    // apply the A2UI message
+DynamicCollectionView(surface.sections)        // carousel + two-column grid with a header
+    .didSelectItem { item, _ in
+        guard let event = (item as? A2UIBacked)?.node.event() else { return }
+        send(event.name, event.context)        // "openProduct", ["productId": "p1"]
+    }
+```
+
+> `A2UISurface` and `A2UINode` are not types shipped with the library. They are about 120 lines of example code from the [A2UI guide](Docs/A2UI.md) that you can copy into your app.
+
+### What changes without an app update
+
+The screen composition changes when the server sends a different `children` array. Here the product grid moves to the top and one more carousel is added.
+
+```json
+{"version": "1.0", "updateComponents": {"surfaceId": "home", "components": [
+  {"id": "root", "component": "List", "children": ["products", "banners", "new_arrivals"]},
+  {"id": "new_arrivals", "component": "BannerCarouselSection",
+   "children": {"path": "/newArrivals", "componentId": "banner_cell"}}
+]}}
+```
+
+To change data only, a single `updateDataModel` is enough, and the diff animates insertions, deletions and moves.
+
+```json
+{"version": "1.0", "updateDataModel": {"surfaceId": "home", "path": "/products", "value": [
+  {"id": "p3", "name": "Puffer", "price": "$249"},
+  {"id": "p1", "name": "Wool Coat", "price": "$189"}
+]}}
+```
+
+| What the server can change | What needs an app update |
+|---|---|
+| Order and number of sections | A new kind of section layout |
+| The data inside each section | A new kind of cell |
+| Which cells go into which section | |
+
+**Numeric layout is never sent.** The server only picks the name `ProductGridSection`; that it has two columns, and what the spacing is, belongs to the app's `SectionContext` type. A2UI's Basic Catalog does not send numeric layout either, so the principle is the same, and layout mistakes are caught at compile time instead of at runtime.
+
+The full JSON, the complete client code, how to write the section catalog and notes on data updates are in the **[A2UI guide](Docs/A2UI.md)**.
 
 ---
 
